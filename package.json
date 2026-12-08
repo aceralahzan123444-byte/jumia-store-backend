@@ -1,4 +1,16 @@
 {
+  "name": "ecommerce---back-end",
+  "version": "1.0.0",
+  "description": "",
+  "main": "app.js",
+  "scripts": {
+    "dev": "nodemon app.js",
+    "start": "node app.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
   "dependencies": {
     "axios": "^1.20.0",
     "bcrypt": "^6.0.0",
@@ -12,22 +24,8 @@
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
-    "node": "^22.23.3",
     "nodemailer": "^10.0.15",
-    "nodemon": "^3.1.14",
     "pg": "^8.23.0",
     "zod": "^4.6.5"
-  },
-  "name": "ecommerce---back-end",
-  "version": "1.0.0",
-  "description": "",
-  "main": "db.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "nodemon app"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs"
+  }
 }

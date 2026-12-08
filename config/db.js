@@ -1,12 +1,11 @@
 const { Pool } = require("pg");
 require("dotenv").config();
 
-// Connecting To PostgreSQL
 const pool = new Pool({
   connectionString: process.env.Postgres_URL,
+  ssl: process.env.Postgres_URL ? { rejectUnauthorized: false } : false,
 });
 
-// Checking PostgreSQL Connection
 pool
   .connect()
   .then(() => console.log("PostgreSQL Connected Successfully..."))
