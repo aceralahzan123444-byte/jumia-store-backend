@@ -35,16 +35,30 @@ const deleteImageFile = (imageurl) => {
  *  @access public
  *  @returns Array of Products
  */
+const withTimeout = (promise, ms = 1500) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Redis operation timeout")), ms),
+    ),
+  ]);
+
 module.exports.getAllProducts = asyncHandler(async (_req, res) => {
   const cashKey = "products:all";
-  const cachedProducts = await redis.get(cashKey);
-  if (cachedProducts) {
-    console.log("This products are from redis");
-    return res.status(200).json({
-      message: "Products Found Successfully (from redis)",
-      product: JSON.parse(cachedProducts),
-    });
+
+  try {
+    const cachedProducts = await withTimeout(redis.get(cashKey), 1500);
+    if (cachedProducts) {
+      console.log("This products are from redis");
+      return res.status(200).json({
+        message: "Products Found Successfully (from redis)",
+        product: JSON.parse(cachedProducts),
+      });
+    }
+  } catch (err) {
+    console.warn("Redis cache read skipped:", err.message);
   }
+
   const ProductList = await pool.query(
     `SELECT 
       products.*, 
@@ -53,7 +67,16 @@ module.exports.getAllProducts = asyncHandler(async (_req, res) => {
     FROM products
     LEFT JOIN categories ON products.foreignid = categories.id;`,
   );
-  await redis.set(cashKey, JSON.stringify(ProductList.rows), "EX", 3600);
+
+  try {
+    await withTimeout(
+      redis.set(cashKey, JSON.stringify(ProductList.rows), "EX", 3600),
+      1500,
+    );
+  } catch (err) {
+    console.warn("Redis cache write skipped:", err.message);
+  }
+
   console.log("This products are from psql");
   return res.status(200).json({
     message: "Products Found Successfully",
@@ -143,7 +166,8 @@ module.exports.updateProduct = asyncHandler(async (req, res) => {
     return res.status(404).json({ message: "The Main Product Not Found" });
   }
   const existingProduct = productCheck.rows[0];
-  let { name, description, price, imageurl, stock, foreignid, old_price } = req.body;
+  let { name, description, price, imageurl, stock, foreignid, old_price } =
+    req.body;
   imageurl = req.file
     ? `/images/${req.file.filename}`
     : existingProduct.imageurl;
