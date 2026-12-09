@@ -1,3 +1,115 @@
+-[ RECORD 1 ]----+-------------
+current_database | ecommerce_db
+
+                                                                       Table "public.orders"
+     Column      |            Type             | Collation | Nullable |                Default                | Storage  | Compression | Stats target | Description 
+-----------------+-----------------------------+-----------+----------+---------------------------------------+----------+-------------+--------------+-------------
+ id              | uuid                        |           | not null | gen_random_uuid()                     | plain    |             |              | 
+ userid          | uuid                        |           |          |                                       | plain    |             |              | 
+ totalprice      | numeric(10,2)               |           | not null |                                       | main     |             |              | 
+ status          | character varying(30)       |           |          | 'Pending'::character varying          | extended |             |              | 
+ shippingaddress | text                        |           | not null |                                       | extended |             |              | 
+ paymentmethod   | character varying(30)       |           |          | 'Cash On Delivery'::character varying | extended |             |              | 
+ createdat       | timestamp without time zone |           |          | CURRENT_TIMESTAMP                     | plain    |             |              | 
+Indexes:
+    "orders_pkey" PRIMARY KEY, btree (id)
+Foreign-key constraints:
+    "userid_to_orderuserid" FOREIGN KEY (userid) REFERENCES users(id)
+Referenced by:
+    TABLE "order_items" CONSTRAINT "orderitemid_to_orderid" FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+Not-null constraints:
+    "orders_id_not_null" NOT NULL "id"
+    "orders_totalprice_not_null" NOT NULL "totalprice"
+    "orders_shippingaddress_not_null" NOT NULL "shippingaddress"
+Access method: heap
+
+                                              Table "public.order_items"
+   Column   |  Type   | Collation | Nullable |      Default      | Storage | Compression | Stats target | Description 
+------------+---------+-----------+----------+-------------------+---------+-------------+--------------+-------------
+ id         | uuid    |           | not null | gen_random_uuid() | plain   |             |              | 
+ order_id   | uuid    |           |          |                   | plain   |             |              | 
+ product_id | uuid    |           |          |                   | plain   |             |              | 
+ quantity   | integer |           | not null | 1                 | plain   |             |              | 
+ unit_price | numeric |           | not null |                   | main    |             |              | 
+Indexes:
+    "order_items_pkey" PRIMARY KEY, btree (id)
+Foreign-key constraints:
+    "orderitemid_to_orderid" FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+    "orderitemsid_to_productid" FOREIGN KEY (product_id) REFERENCES products(id)
+Not-null constraints:
+    "order_items_id_not_null" NOT NULL "id"
+    "order_items_quantity_not_null" NOT NULL "quantity"
+    "order_items_unit_price_not_null" NOT NULL "unit_price"
+Access method: heap
+
+                                                          Table "public.products"
+   Column    |            Type             | Collation | Nullable |      Default      | Storage  | Compression | Stats target | Description 
+-------------+-----------------------------+-----------+----------+-------------------+----------+-------------+--------------+-------------
+ id          | uuid                        |           | not null | gen_random_uuid() | plain    |             |              | 
+ name        | character varying(200)      |           | not null |                   | extended |             |              | 
+ description | text                        |           |          |                   | extended |             |              | 
+ price       | numeric(10,2)               |           | not null |                   | main     |             |              | 
+ stock       | integer                     |           |          | 1                 | plain    |             |              | 
+ imageurl    | text                        |           |          |                   | extended |             |              | 
+ foreignid   | uuid                        |           |          |                   | plain    |             |              | 
+ createdat   | timestamp without time zone |           |          | CURRENT_TIMESTAMP | plain    |             |              | 
+ old_price   | numeric(10,2)               |           |          |                   | main     |             |              | 
+Indexes:
+    "products_pkey" PRIMARY KEY, btree (id)
+Foreign-key constraints:
+    "productforeignid_to_categoriesid" FOREIGN KEY (foreignid) REFERENCES categories(id)
+Referenced by:
+    TABLE "cart_items" CONSTRAINT "cart_items_product_id_fkey" FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+    TABLE "order_items" CONSTRAINT "orderitemsid_to_productid" FOREIGN KEY (product_id) REFERENCES products(id)
+Not-null constraints:
+    "products_id_not_null" NOT NULL "id"
+    "products_name_not_null" NOT NULL "name"
+    "products_price_not_null" NOT NULL "price"
+Access method: heap
+
+                                                         Table "public.categories"
+   Column   |            Type             | Collation | Nullable |      Default      | Storage  | Compression | Stats target | Description 
+------------+-----------------------------+-----------+----------+-------------------+----------+-------------+--------------+-------------
+ id         | uuid                        |           | not null | gen_random_uuid() | plain    |             |              | 
+ name       | character varying(100)      |           | not null |                   | extended |             |              | 
+ slug       | character varying(120)      |           | not null |                   | extended |             |              | 
+ created_at | timestamp without time zone |           |          | CURRENT_TIMESTAMP | plain    |             |              | 
+Indexes:
+    "categories_pkey" PRIMARY KEY, btree (id)
+    "categories_name_key" UNIQUE CONSTRAINT, btree (name)
+    "categories_slug_key" UNIQUE CONSTRAINT, btree (slug)
+    "categories_slug_unique" UNIQUE CONSTRAINT, btree (slug)
+Referenced by:
+    TABLE "products" CONSTRAINT "productforeignid_to_categoriesid" FOREIGN KEY (foreignid) REFERENCES categories(id)
+Not-null constraints:
+    "categories_id_not_null" NOT NULL "id"
+    "categories_name_not_null" NOT NULL "name"
+    "categories_slug_not_null" NOT NULL "slug"
+Access method: heap
+
+                                                       Table "public.cart_items"
+   Column   |           Type           | Collation | Nullable |      Default      | Storage | Compression | Stats target | Description 
+------------+--------------------------+-----------+----------+-------------------+---------+-------------+--------------+-------------
+ id         | uuid                     |           | not null | gen_random_uuid() | plain   |             |              | 
+ user_id    | uuid                     |           | not null |                   | plain   |             |              | 
+ product_id | uuid                     |           | not null |                   | plain   |             |              | 
+ quantity   | integer                  |           | not null | 1                 | plain   |             |              | 
+ created_at | timestamp with time zone |           |          | now()             | plain   |             |              | 
+Indexes:
+    "cart_items_pkey" PRIMARY KEY, btree (id)
+    "cart_items_user_id_product_id_key" UNIQUE CONSTRAINT, btree (user_id, product_id)
+Check constraints:
+    "cart_items_quantity_check" CHECK (quantity > 0)
+Foreign-key constraints:
+    "cart_items_product_id_fkey" FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+    "cart_items_user_id_fkey" FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+Not-null constraints:
+    "cart_items_id_not_null" NOT NULL "id"
+    "cart_items_user_id_not_null" NOT NULL "user_id"
+    "cart_items_product_id_not_null" NOT NULL "product_id"
+    "cart_items_quantity_not_null" NOT NULL "quantity"
+Access method: heap
+
                                                          Table "public.contact_messages"
    Column   |           Type           | Collation | Nullable |           Default           | Storage  | Compression | Stats target | Description 
 ------------+--------------------------+-----------+----------+-----------------------------+----------+-------------+--------------+-------------
@@ -17,5 +129,33 @@ Not-null constraints:
     "contact_messages_name_not_null" NOT NULL "name"
     "contact_messages_email_not_null" NOT NULL "email"
     "contact_messages_message_not_null" NOT NULL "message"
+Access method: heap
+
+                                                                Table "public.users"
+    Column    |            Type             | Collation | Nullable |          Default          | Storage  | Compression | Stats target | Description 
+--------------+-----------------------------+-----------+----------+---------------------------+----------+-------------+--------------+-------------
+ id           | uuid                        |           | not null | gen_random_uuid()         | plain    |             |              | 
+ username     | character varying(100)      |           | not null |                           | extended |             |              | 
+ email        | character varying(150)      |           | not null |                           | extended |             |              | 
+ password     | character varying(255)      |           | not null |                           | extended |             |              | 
+ role         | character varying(20)       |           |          | 'user'::character varying | extended |             |              | 
+ phone_number | character varying(20)       |           | not null |                           | extended |             |              | 
+ is_active    | boolean                     |           |          | true                      | plain    |             |              | 
+ created_at   | timestamp without time zone |           |          | CURRENT_TIMESTAMP         | plain    |             |              | 
+Indexes:
+    "users_pkey" PRIMARY KEY, btree (id)
+    "users_email_key" UNIQUE CONSTRAINT, btree (email)
+    "users_phone_number_key" UNIQUE CONSTRAINT, btree (phone_number)
+    "users_username_key" UNIQUE CONSTRAINT, btree (username)
+Referenced by:
+    TABLE "cart_items" CONSTRAINT "cart_items_user_id_fkey" FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    TABLE "contact_messages" CONSTRAINT "contact_messages_user_id_fkey" FOREIGN KEY (user_id) REFERENCES users(id)
+    TABLE "orders" CONSTRAINT "userid_to_orderuserid" FOREIGN KEY (userid) REFERENCES users(id)
+Not-null constraints:
+    "users_id_not_null" NOT NULL "id"
+    "users_username_not_null" NOT NULL "username"
+    "users_email_not_null" NOT NULL "email"
+    "users_password_not_null" NOT NULL "password"
+    "users_phone_number_not_null" NOT NULL "phone_number"
 Access method: heap
 

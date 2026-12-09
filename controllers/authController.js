@@ -57,7 +57,7 @@ module.exports.registerUser = asyncHandler(async (req, res) => {
     res.cookie("access_token", token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
+      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
       maxAge: 60 * 60 * 24 * 30 * 1000, // 30 days
       path: "/",
     });
@@ -83,6 +83,7 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
       .json({ message: validation.error.issues[0].message });
   }
   let { email, password } = req.body;
+  email = email.trim().toLowerCase();
 
   const user = await pool.query("SELECT * FROM users WHERE email = $1", [
     email,
@@ -104,7 +105,7 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
   res.cookie("access_token", token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
     maxAge: 60 * 60 * 24 * 30 * 1000, // 30 days
     path: "/",
   });
@@ -129,7 +130,7 @@ module.exports.getCurrentUser = asyncHandler(async (req, res, next) => {
       userId,
     ]);
 
-    if (!user) {
+    if (user.rows.length === 0) {
       return res.status(404).json({ message: "User not found" });
     }
     const currentUser = user.rows[0];
@@ -150,6 +151,8 @@ module.exports.getCurrentUser = asyncHandler(async (req, res, next) => {
 module.exports.logoutUser = asyncHandler(async (_req, res) => {
   res.cookie("access_token", "", {
     httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
     expires: new Date(0),
     path: "/",
   });
