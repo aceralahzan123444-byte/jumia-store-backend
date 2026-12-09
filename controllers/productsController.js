@@ -8,17 +8,29 @@ const {
 const fs = require("fs");
 const path = require("path");
 
+const withTimeout = (promise, ms = 1500) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Redis operation timeout")), ms),
+    ),
+  ]);
+
+const safeRedisOp = async (fn, label) => {
+  try {
+    return await withTimeout(fn(), 1500);
+  } catch (err) {
+    console.warn(`Redis ${label} skipped:`, err.message);
+    return null;
+  }
+};
+
 const deleteImageFile = (imageurl) => {
-  // Safety Guard
   if (!imageurl) return;
 
-  // Clean Text Path
   const cleanPath = imageurl.startsWith("/") ? imageurl.slice(1) : imageurl;
-
-  // Build the Absolute Path on the hard disk
   const fullpath = path.join(__dirname, "..", cleanPath);
 
-  // Physically Delete from the start system
   fs.unlink(fullpath, (err) => {
     if (err) {
       console.log("لم يتم العثور على ملف", err.message);
@@ -35,31 +47,22 @@ const deleteImageFile = (imageurl) => {
  *  @access public
  *  @returns Array of Products
  */
-const withTimeout = (promise, ms = 1500) =>
-  Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Redis operation timeout")), ms),
-    ),
-  ]);
-
 module.exports.getAllProducts = asyncHandler(async (_req, res) => {
-  const cashKey = "products:all";
+  const cacheKey = "products:all";
 
-  try {
-    const cachedProducts = await withTimeout(redis.get(cashKey), 1500);
-    if (cachedProducts) {
-      console.log("This products are from redis");
-      return res.status(200).json({
-        message: "Products Found Successfully (from redis)",
-        product: JSON.parse(cachedProducts),
-      });
-    }
-  } catch (err) {
-    console.warn("Redis cache read skipped:", err.message);
+  const cachedProducts = await safeRedisOp(
+    () => redis.get(cacheKey),
+    "get products:all",
+  );
+  if (cachedProducts) {
+    console.log("This products are from redis");
+    return res.status(200).json({
+      message: "Products Found Successfully (from redis)",
+      product: JSON.parse(cachedProducts),
+    });
   }
 
-  const ProductList = await pool.query(
+  const productList = await pool.query(
     `SELECT 
       products.*, 
       categories.name AS category_name, 
@@ -68,19 +71,15 @@ module.exports.getAllProducts = asyncHandler(async (_req, res) => {
     LEFT JOIN categories ON products.foreignid = categories.id;`,
   );
 
-  try {
-    await withTimeout(
-      redis.set(cashKey, JSON.stringify(ProductList.rows), "EX", 3600),
-      1500,
-    );
-  } catch (err) {
-    console.warn("Redis cache write skipped:", err.message);
-  }
+  await safeRedisOp(
+    () => redis.set(cacheKey, JSON.stringify(productList.rows), "EX", 3600),
+    "set products:all",
+  );
 
   console.log("This products are from psql");
   return res.status(200).json({
     message: "Products Found Successfully",
-    product: ProductList.rows,
+    product: productList.rows,
   });
 });
 
@@ -93,23 +92,33 @@ module.exports.getAllProducts = asyncHandler(async (_req, res) => {
  */
 module.exports.getProductById = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const cashKey = `products:${id}`;
-  const cachedProducts = await redis.get(cashKey);
-  if (cachedProducts) {
+  const cacheKey = `products:${id}`;
+
+  const cachedProduct = await safeRedisOp(
+    () => redis.get(cacheKey),
+    `get ${cacheKey}`,
+  );
+  if (cachedProduct) {
     return res.status(200).json({
-      message: "Products Found Successfully (from redis)",
-      product: JSON.parse(cachedProducts),
+      message: "Product Found Successfully (from redis)",
+      product: JSON.parse(cachedProduct),
     });
   }
-  const ProductList = await pool.query(
+
+  const productList = await pool.query(
     "SELECT * FROM products WHERE id = $1 ORDER BY createdat DESC",
     [id],
   );
-  if (ProductList.rowCount === 0) {
+  if (productList.rowCount === 0) {
     return res.status(404).json({ message: "Product Not Found" });
   }
-  const product = ProductList.rows[0];
-  await redis.set(cashKey, JSON.stringify(product), "EX", 3600);
+
+  const product = productList.rows[0];
+  await safeRedisOp(
+    () => redis.set(cacheKey, JSON.stringify(product), "EX", 3600),
+    `set ${cacheKey}`,
+  );
+
   return res.status(200).json({
     message: "Product Found Successfully",
     product: product,
@@ -130,6 +139,7 @@ module.exports.postProduct = asyncHandler(async (req, res) => {
       .status(400)
       .json({ message: validation.error.issues[0].message });
   }
+
   const { name, description, price, imageurl, stock, foreignid } = req.body;
   const imageUrlPath = req.file ? `/images/${req.file.filename}` : imageurl;
   const newProductQuery = await pool.query(
@@ -137,7 +147,9 @@ module.exports.postProduct = asyncHandler(async (req, res) => {
     [name, description, price, imageUrlPath, stock, foreignid],
   );
   const newProduct = newProductQuery.rows[0];
-  await redis.del("products:all");
+
+  await safeRedisOp(() => redis.del("products:all"), "del products:all");
+
   return res
     .status(201)
     .json({ message: "Product Created Successfully", product: newProduct });
@@ -159,39 +171,42 @@ module.exports.updateProduct = asyncHandler(async (req, res) => {
       .json({ message: validation.error.issues[0].message });
   }
 
-  let productCheck = await pool.query("SELECT * FROM products WHERE id = $1", [
-    id,
-  ]);
+  const productCheck = await pool.query(
+    "SELECT * FROM products WHERE id = $1",
+    [id],
+  );
   if (productCheck.rows.length === 0) {
     return res.status(404).json({ message: "The Main Product Not Found" });
   }
+
   const existingProduct = productCheck.rows[0];
-  let { name, description, price, imageurl, stock, foreignid, old_price } =
-    req.body;
-  imageurl = req.file
+  const imageurl = req.file
     ? `/images/${req.file.filename}`
     : existingProduct.imageurl;
-  name = name || existingProduct.name;
-  description = description || existingProduct.description;
-  price = price || existingProduct.price;
-  stock = stock || existingProduct.stock;
-  foreignid = foreignid || existingProduct.foreignid;
-  old_price = old_price || existingProduct.old_price;
-  productCheck = await pool.query(
+  const name = req.body.name || existingProduct.name;
+  const description = req.body.description || existingProduct.description;
+  const price = req.body.price || existingProduct.price;
+  const stock = req.body.stock || existingProduct.stock;
+  const foreignid = req.body.foreignid || existingProduct.foreignid;
+  const old_price = req.body.old_price || existingProduct.old_price;
+
+  const updateQuery = await pool.query(
     "UPDATE products SET name = $1, description = $2, price = $3, imageurl = $4, stock = $5, foreignid = $6, old_price = $7 WHERE id = $8 RETURNING id, name, description, price, imageurl, stock, foreignid, old_price",
     [name, description, price, imageurl, stock, foreignid, old_price, id],
   );
+
   if (req.file && existingProduct.imageurl) {
     deleteImageFile(existingProduct.imageurl);
   }
-  await redis.del(`products:${id}`);
-  await redis.del("products:all");
+
+  await safeRedisOp(() => redis.del(`products:${id}`), `del products:${id}`);
+  await safeRedisOp(() => redis.del("products:all"), "del products:all");
+
   return res.status(200).json({
     message: "Product Updated Successfully",
-    product: productCheck.rows[0],
+    product: updateQuery.rows[0],
   });
 });
-
 /**
  *  @desc Delete a single Product
  *  @route /api/products/:id
@@ -201,17 +216,20 @@ module.exports.updateProduct = asyncHandler(async (req, res) => {
  */
 module.exports.deleteProduct = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  let deleteQuery = await pool.query(
-    "DELETE FROM products WHERE id = $1 RETURNING id , name, imageurl",
+  const deleteQuery = await pool.query(
+    "DELETE FROM products WHERE id = $1 RETURNING id, name, imageurl",
     [id],
   );
   if (deleteQuery.rowCount === 0) {
     return res.status(404).json({ message: "Product Not Found" });
   }
+
   const deletedProduct = deleteQuery.rows[0];
   deleteImageFile(deletedProduct.imageurl);
-  await redis.del(`products:${id}`);
-  await redis.del("products:all");
+
+  await safeRedisOp(() => redis.del(`products:${id}`), `del products:${id}`);
+  await safeRedisOp(() => redis.del("products:all"), "del products:all");
+
   return res.status(200).json({
     message: "Product Deleted Successfully",
     product: {

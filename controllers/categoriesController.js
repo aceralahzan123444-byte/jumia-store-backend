@@ -6,6 +6,23 @@ const {
   updateCategorySchema,
 } = require("../utils/category-schema");
 
+const withTimeout = (promise, ms = 1500) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Redis operation timeout")), ms),
+    ),
+  ]);
+
+const safeRedisOp = async (fn, label) => {
+  try {
+    return await withTimeout(fn(), 1500);
+  } catch (err) {
+    console.warn(`Redis ${label} skipped:`, err.message);
+    return null;
+  }
+};
+
 /**
  *  @desc GET ALL CATEGORIES
  *  @route /api/categories
@@ -14,8 +31,12 @@ const {
  *  @returns Array of Categories
  */
 module.exports.getAllCategories = asyncHandler(async (_req, res) => {
-  const cashKey = "categories:all";
-  const cachedCategories = await redis.get(cashKey);
+  const cacheKey = "categories:all";
+
+  const cachedCategories = await safeRedisOp(
+    () => redis.get(cacheKey),
+    "get categories:all",
+  );
   if (cachedCategories) {
     console.log("This categories are from redis");
     return res.status(200).json({
@@ -23,14 +44,20 @@ module.exports.getAllCategories = asyncHandler(async (_req, res) => {
       category: JSON.parse(cachedCategories),
     });
   }
-  const CategoryList = await pool.query(
+
+  const categoryList = await pool.query(
     "SELECT * FROM categories ORDER BY created_at DESC",
   );
-  await redis.set(cashKey, JSON.stringify(CategoryList.rows), "EX", 3600);
+
+  await safeRedisOp(
+    () => redis.set(cacheKey, JSON.stringify(categoryList.rows), "EX", 3600),
+    "set categories:all",
+  );
+
   console.log("This categories are from psql");
   return res.status(200).json({
     message: "Categories Found Successfully",
-    category: CategoryList.rows,
+    category: categoryList.rows,
   });
 });
 
@@ -43,23 +70,34 @@ module.exports.getAllCategories = asyncHandler(async (_req, res) => {
  */
 module.exports.getCategoryById = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const cashKey = `categories:${id}`;
-  const cachedCategories = await redis.get(cashKey);
-  if (cachedCategories) {
+  const cacheKey = `categories:${id}`;
+
+  const cachedCategory = await safeRedisOp(
+    () => redis.get(cacheKey),
+    `get ${cacheKey}`,
+  );
+  if (cachedCategory) {
+    console.log("This category is from redis");
     return res.status(200).json({
-      message: "Categories Found Successfully (from redis)",
-      category: JSON.parse(cachedCategories),
+      message: "Category Found Successfully (from redis)",
+      category: JSON.parse(cachedCategory),
     });
   }
-  const CategoryList = await pool.query(
+
+  const categoryList = await pool.query(
     "SELECT * FROM categories WHERE id = $1 ORDER BY created_at DESC",
     [id],
   );
-  if (CategoryList.rowCount === 0) {
+  if (categoryList.rowCount === 0) {
     return res.status(404).json({ message: "Category Not Found" });
   }
-  const category = CategoryList.rows[0];
-  await redis.set(cashKey, JSON.stringify(category), "EX", 3600);
+
+  const category = categoryList.rows[0];
+  await safeRedisOp(
+    () => redis.set(cacheKey, JSON.stringify(category), "EX", 3600),
+    `set ${cacheKey}`,
+  );
+
   return res.status(200).json({
     message: "Category Found Successfully",
     category: category,
@@ -80,6 +118,7 @@ module.exports.postCategory = asyncHandler(async (req, res) => {
       .status(400)
       .json({ message: validation.error.issues[0].message });
   }
+
   const { name, slug } = req.body;
   const categorySlug = slug || name.toLowerCase().trim().replace(/\s+/g, "-");
   const slugCheck = await pool.query(
@@ -89,12 +128,16 @@ module.exports.postCategory = asyncHandler(async (req, res) => {
   if (slugCheck.rows.length > 0) {
     return res.status(400).json({ message: "Slug Already Exist" });
   }
+
   const newCategoryQuery = await pool.query(
     "INSERT INTO categories (name, slug) VALUES ($1, $2) RETURNING id, name, slug, created_at",
     [name, categorySlug],
   );
   const newCategory = newCategoryQuery.rows[0];
-  await redis.del("categories:all");
+
+  await safeRedisOp(() => redis.del("categories:all"), "del categories:all");
+  await safeRedisOp(() => redis.del("products:all"), "del products:all");
+
   return res
     .status(201)
     .json({ message: "Category Created Successfully", category: newCategory });
@@ -123,17 +166,23 @@ module.exports.updateCategory = asyncHandler(async (req, res) => {
   if (categoryCheck.rows.length === 0) {
     return res.status(404).json({ message: "The Main Category Not Found" });
   }
+
   const existingCategory = categoryCheck.rows[0];
-  let { name, slug } = req.body;
-  slug = slug || existingCategory.slug;
-  name = name || existingCategory.name;
+  const name = req.body.name || existingCategory.name;
+  const slug = req.body.slug || existingCategory.slug;
+
   const updateQuery = await pool.query(
-    "UPDATE categories SET name = $1,  slug = $2 WHERE id = $3 RETURNING id, name, slug, created_at",
+    "UPDATE categories SET name = $1, slug = $2 WHERE id = $3 RETURNING id, name, slug, created_at",
     [name, slug, id],
   );
-  await redis.del(`categories:${id}`);
-  await redis.del("categories:all");
-  await redis.del("products:all");
+
+  await safeRedisOp(
+    () => redis.del(`categories:${id}`),
+    `del categories:${id}`,
+  );
+  await safeRedisOp(() => redis.del("categories:all"), "del categories:all");
+  await safeRedisOp(() => redis.del("products:all"), "del products:all");
+
   return res.status(200).json({
     message: "Category Updated Successfully",
     category: updateQuery.rows[0],
@@ -156,11 +205,17 @@ module.exports.deleteCategory = asyncHandler(async (req, res) => {
   if (deleteQuery.rowCount === 0) {
     return res.status(404).json({ message: "Category Not Found" });
   }
-  await redis.del(`categories:${id}`);
-  await redis.del("categories:all");
-  await redis.del("products:all");
+
+  const deletedCategory = deleteQuery.rows[0];
+  await safeRedisOp(
+    () => redis.del(`categories:${id}`),
+    `del categories:${id}`,
+  );
+  await safeRedisOp(() => redis.del("categories:all"), "del categories:all");
+  await safeRedisOp(() => redis.del("products:all"), "del products:all");
+
   return res.status(200).json({
     message: "Category Deleted Successfully",
-    category: deleteQuery.rows[0],
+    category: deletedCategory,
   });
 });
