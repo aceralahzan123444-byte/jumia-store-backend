@@ -4,6 +4,7 @@ const redis = require("../config/redis-db");
 const generateToken = require("../generateToken");
 const { regiesterSchema, LoginSchema } = require("../utils/auth-schema");
 const pool = require("../config/db");
+const { safeRedisOp } = require("../utils/safeRedis");
 
 /**
  * Register User
@@ -47,7 +48,7 @@ module.exports.registerUser = asyncHandler(async (req, res) => {
       [email, username, password, phone_number],
     );
     const newUser = newUserQuery.rows[0];
-    await redis.del("users:all");
+    await safeRedisOp(() => redis.del("users:all"), "del users:all");
     const userPayload = {
       id: newUser.id,
       username: newUser.username,

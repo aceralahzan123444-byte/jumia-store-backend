@@ -3,6 +3,7 @@ const bcrypt = require("bcrypt");
 const redis = require("../config/redis-db");
 const { updateUserSchema } = require("../utils/auth-schema");
 const pool = require("../config/db");
+const { safeRedisOp } = require("../utils/safeRedis");
 
 /**
  *  @desc GET ALL USERS
@@ -13,15 +14,26 @@ const pool = require("../config/db");
  */
 module.exports.getAllUsers = asyncHandler(async (req, res) => {
   const cashKey = "users:all";
-  const cachedUsers = await redis.get(cashKey);
+  const cachedUsers = await safeRedisOp(
+    () => redis.get(cashKey),
+    "get users:all",
+  );
   if (cachedUsers) {
     console.log("This users are from redis");
-    return res.status(200).json(JSON.parse(cachedUsers));
+    return res
+      .status(200)
+      .json({
+        message: "Users Found Successfully",
+        users: JSON.parse(cachedUsers),
+      });
   }
   const UserList = await pool.query(
     "SELECT id, username, email, role, created_at FROM users",
   );
-  await redis.set(cashKey, JSON.stringify(UserList.rows), "EX", 3600);
+  await safeRedisOp(
+    () => redis.set(cashKey, JSON.stringify(UserList.rows), "EX", 3600),
+    "set users:all",
+  );
   console.log("This users are from psql");
   return res
     .status(200)
@@ -38,16 +50,27 @@ module.exports.getAllUsers = asyncHandler(async (req, res) => {
 module.exports.getUserById = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const cashKey = `users:${id}`;
-  const cachedUsers = await redis.get(cashKey);
+  const cachedUsers = await safeRedisOp(
+    () => redis.get(cashKey),
+    "get users:id",
+  );
   if (cachedUsers) {
     console.log("This users are from redis");
-    return res.status(200).json({ message: "User Found Successfully", user: JSON.parse(cachedUsers) });
+    return res
+      .status(200)
+      .json({
+        message: "User Found Successfully",
+        user: JSON.parse(cachedUsers),
+      });
   }
   const UserList = await pool.query(
     "SELECT id, username, email, role, phone_number, created_at FROM users WHERE id = $1",
     [id],
   );
-  await redis.set(cashKey, JSON.stringify(UserList.rows[0]), "EX", 3600);
+  await safeRedisOp(
+    () => redis.set(cashKey, JSON.stringify(UserList.rows[0]), "EX", 3600),
+    "set users:id",
+  );
   console.log("This users are from psql");
   return res
     .status(200)
@@ -90,8 +113,8 @@ module.exports.updateUser = asyncHandler(async (req, res) => {
     "UPDATE users SET email = $1, username = $2, password = $3, phone_number = $4 WHERE id = $5 RETURNING id, username, phone_number, email, role, created_at",
     [email, username, hashedPassword, phone_number, id],
   );
-  await redis.del(`users:${id}`);
-  await redis.del("users:all");
+  await safeRedisOp(() => redis.del(`users:${id}`), "del users:id");
+  await safeRedisOp(() => redis.del("users:all"), "del users:all");
   return res
     .status(200)
     .json({ message: "User Updated Successfully", user: updateQuery.rows[0] });
@@ -114,8 +137,8 @@ module.exports.deleteUser = asyncHandler(async (req, res) => {
       "DELETE FROM users WHERE id = $1 RETURNING id, username, email",
       [id],
     );
-    await redis.del("users:all");
-    await redis.del(`users:${id}`);
+    await safeRedisOp(() => redis.del("users:all"), "del users:all");
+    await safeRedisOp(() => redis.del(`users:${id}`), "del users:id");
     return res
       .status(200)
       .json({ message: "User Deleted Successfully", user: user.rows[0] });

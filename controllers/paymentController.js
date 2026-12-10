@@ -4,6 +4,7 @@ const pool = require("../config/db");
 const axios = require("axios");
 const nodemailer = require("nodemailer");
 const { paymobClearCart } = require("./cart_itemsController");
+const { safeRedisOp } = require("../utils/safeRedis");
 
 /**
  *  @desc CREATE A PAYMENT INTENT
@@ -69,7 +70,10 @@ module.exports.createPaymentIntent = asyncHandler(async (req, res) => {
     );
     const clientSecret = response.data.client_secret;
     const checkoutUrl = `https://accept.paymob.com/unifiedcheckout/?publicKey=${process.env.PAYMOB_PUBLIC_KEY}&clientSecret=${clientSecret}`;
-    await redis.set(referenceId, JSON.stringify(orderdata), "EX", 3600);
+    await safeRedisOp(
+      () => redis.set(referenceId, JSON.stringify(orderdata), "EX", 3600),
+      "set checkout url",
+    );
     return res.status(200).json({
       message: "Payment Intent Created",
       checkoutUrl,
@@ -124,7 +128,10 @@ module.exports.paymobWebhook = asyncHandler(async (req, res) => {
   });
 
   if (success && referenceNum) {
-    const cachedOrderData = await redis.get(referenceNum);
+    const cachedOrderData = await safeRedisOp(
+      () => redis.get(referenceNum),
+      "get reference Number",
+    );
     if (!cachedOrderData) {
       console.warn("Order data not found in Redis for key:", referenceNum);
       return res.status(200).send("Order data not found");
@@ -151,10 +158,16 @@ module.exports.paymobWebhook = asyncHandler(async (req, res) => {
       }
       await client.query("COMMIT");
       await paymobClearCart(orderData.userid);
-      await redis.del(referenceNum);
-      await redis.del("orders:all");
-      await redis.del("products:all");
-      await redis.del(`user:${orderData.userid}`);
+      await safeRedisOp(
+        () => redis.del(referenceNum),
+        "delete reference Number",
+      );
+      await safeRedisOp(() => redis.del("orders:all"), "delete all orders");
+      await safeRedisOp(() => redis.del("products:all"), "delete all products");
+      await safeRedisOp(
+        () => redis.del(`user:${orderData.userid}`),
+        "delete user order",
+      );
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;

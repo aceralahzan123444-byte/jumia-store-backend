@@ -1,6 +1,7 @@
 const asyncHandler = require("express-async-handler");
 const pool = require("../config/db");
 const redis = require("../config/redis-db");
+const { safeRedisOp } = require("../utils/safeRedis");
 
 /**
  *  @desc POST PRODUCTS TO CART
@@ -23,7 +24,7 @@ module.exports.addToCart = asyncHandler(async (req, res) => {
     "INSERT INTO cart_items (user_id, product_id, quantity) VALUES ($1, $2, $3) ON CONFLICT (user_id, product_id) DO UPDATE SET quantity = cart_items.quantity + $3 RETURNING *",
     [userId, productId, quantity],
   );
-  await redis.del(`cart:${userId}`);
+  await safeRedisOp(() => redis.del(`cart:${userId}`), "del cart");
   return res.status(200).json({
     message: "Product added to cart",
     cart: result.rows,
@@ -39,9 +40,8 @@ module.exports.addToCart = asyncHandler(async (req, res) => {
  */
 module.exports.getCart = asyncHandler(async (req, res) => {
   const cashKey = `cart:${req.user.id}`;
-  const cachedCart = await redis.get(cashKey);
+  const cachedCart = await safeRedisOp(() => redis.get(cashKey), "get cart");
   if (cachedCart) {
-    console.log("Cache hit for cart");
     return res.status(200).json({
       message: "Products in cart",
       cart: JSON.parse(cachedCart),
@@ -69,7 +69,7 @@ module.exports.getCart = asyncHandler(async (req, res) => {
     cart: result.rows,
     totalPrice: totalPrice.toFixed(2),
   };
-  await redis.set(cashKey, JSON.stringify(responseData), "EX", 3600);
+  await safeRedisOp(() => redis.set(cashKey, JSON.stringify(responseData), "EX", 3600), "set cart");
   return res.status(200).json({
     message: "Products in cart",
     ...responseData,
@@ -96,7 +96,7 @@ module.exports.updateCart = asyncHandler(async (req, res) => {
   if (result.rowCount === 0) {
     return res.status(404).json({ message: "Product Not Found" });
   }
-  await redis.del(`cart:${userId}`);
+  await safeRedisOp(() => redis.del(`cart:${userId}`), "del cart");
   return res.status(200).json({
     message: "Product Updated in cart",
     cart: result.rows,
@@ -120,7 +120,7 @@ module.exports.deleteCart = asyncHandler(async (req, res) => {
   if (result.rowCount === 0) {
     return res.status(404).json({ message: "Product Not Found" });
   }
-  await redis.del(`cart:${userId}`);
+  await safeRedisOp(() => redis.del(`cart:${userId}`), "del cart");
   return res.status(200).json({
     message: "Product Deleted from cart",
   });
@@ -136,7 +136,7 @@ module.exports.deleteCart = asyncHandler(async (req, res) => {
 module.exports.clearCart = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   await pool.query("DELETE FROM cart_items WHERE user_id = $1", [userId]);
-  await redis.del(`cart:${userId}`);
+  await safeRedisOp(() => redis.del(`cart:${userId}`), "del cart");
   return res.status(200).json({ message: "Cart Cleared" });
 });
 
@@ -149,6 +149,6 @@ module.exports.clearCart = asyncHandler(async (req, res) => {
  */
 module.exports.paymobClearCart = async (userId) => {
   await pool.query("DELETE FROM cart_items WHERE user_id = $1", [userId]);
-  await redis.del(`cart:${userId}`);
+  await safeRedisOp(() => redis.del(`cart:${userId}`), "del cart");
   return true;
 };

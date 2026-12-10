@@ -5,6 +5,7 @@ const {
   postOrderSchema,
   updateOrderSchema,
 } = require("../utils/orders-schema");
+const { safeRedisOp } = require("../utils/safeRedis");
 
 /**
  *  @desc GET ALL ORDERS
@@ -15,7 +16,10 @@ const {
  */
 module.exports.getAllOrders = asyncHandler(async (_req, res) => {
   const cashKey = "orders:all";
-  const cachedOrders = await redis.get(cashKey);
+  const cachedOrders = await safeRedisOp(
+    () => redis.get(cashKey),
+    "get orders:all",
+  );
   if (cachedOrders) {
     return res.status(200).json({
       message: "Orders Found Successfully (from redis)",
@@ -37,7 +41,10 @@ module.exports.getAllOrders = asyncHandler(async (_req, res) => {
     ORDER BY o.createdat DESC;
   `,
   );
-  await redis.set(cashKey, JSON.stringify(OrderList.rows), "EX", 3600);
+  await safeRedisOp(
+    () => redis.set(cashKey, JSON.stringify(OrderList.rows), "EX", 3600),
+    "set orders:all",
+  );
   console.log("This orders are from psql");
   return res.status(200).json({
     message: "Orders Found Successfully",
@@ -55,10 +62,13 @@ module.exports.getAllOrders = asyncHandler(async (_req, res) => {
 module.exports.getUserOrders = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const cashKey = `user:${id}`;
-  const cachedOrders = await redis.get(cashKey);
+  const cachedOrders = await safeRedisOp(
+    () => redis.get(cashKey),
+    "get user:orders",
+  );
   if (cachedOrders) {
     return res.status(200).json({
-      message: "Orders Found Successfully (from redis)",
+      message: "Order Found Successfully (from redis)",
       order: JSON.parse(cachedOrders),
     });
   }
@@ -115,7 +125,11 @@ module.exports.getUserOrders = asyncHandler(async (req, res) => {
   });
 
   const formattedOrders = Object.values(ordersMap);
-  await redis.set(cashKey, JSON.stringify(formattedOrders), "EX", 3600);
+  await safeRedisOp(
+    () => redis.set(cashKey, JSON.stringify(formattedOrders), "EX", 3600),
+    "set user:orders",
+  );
+  console.log("This orders are from psql");
   return res.status(200).json({
     message: "Order Found Successfully",
     order: formattedOrders,
@@ -132,10 +146,13 @@ module.exports.getUserOrders = asyncHandler(async (req, res) => {
 module.exports.getOrderById = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const cashKey = `detail:${id}`;
-  const cachedOrders = await redis.get(cashKey);
+  const cachedOrders = await safeRedisOp(
+    () => redis.get(cashKey),
+    "get order:detail",
+  );
   if (cachedOrders) {
     return res.status(200).json({
-      message: "Orders Found Successfully (from redis)",
+      message: "Order Found Successfully (from redis)",
       order: JSON.parse(cachedOrders),
     });
   }
@@ -147,7 +164,10 @@ module.exports.getOrderById = asyncHandler(async (req, res) => {
     return res.status(404).json({ message: "Order Not Found" });
   }
   const order = Orderlist.rows;
-  await redis.set(cashKey, JSON.stringify(order), "EX", 3600);
+  await safeRedisOp(
+    () => redis.set(cashKey, JSON.stringify(order), "EX", 3600),
+    "set order:detail",
+  );
   return res.status(200).json({
     message: "Order Found Successfully",
     order: order,
@@ -219,15 +239,19 @@ module.exports.CreateOrder = asyncHandler(async (req, res) => {
         "UPDATE products SET stock = stock - $1 WHERE id = $2",
         [item.quantity, item.product_id],
       );
-      await redis.del(`product:${item.product_id}`);
+      await safeRedisOp(
+        () => redis.del(`product:${item.product_id}`),
+        "del product",
+      );
     }
     await client.query("DELETE FROM cart_items WHERE user_id = $1", [userid]);
     //     9/ COMMIT THE TRANSACTION
     await client.query("COMMIT");
     //     10/ CLEAN THE REDIS CACHE
-    await redis.del("orders:all");
-    await redis.del("products:all");
-    await redis.del(`user:${userid}`);
+    await safeRedisOp(() => redis.del("orders:all"), "del orders:all");
+    await safeRedisOp(() => redis.del(`user:${userid}`), "del user:orders");
+    await safeRedisOp(() => redis.del("products:all"), "del products:all");
+    await safeRedisOp(() => redis.del(`detail:${orderId}`), "del order:detail");
     //     11/ RETURN THE CREATED ORDER
     return res.status(201).json({
       message: "Order Created Successfully",
@@ -294,10 +318,13 @@ module.exports.updateOrder = asyncHandler(async (req, res) => {
         req.body.status,
         id,
       ]);
-      await redis.del(`orders:all`);
-      await redis.del(`products:all`);
-      await redis.del(`detail:${id}`);
-      await redis.del(`user:${currentOrder.userid}`);
+      await safeRedisOp(() => redis.del(`orders:all`), "del orders:all");
+      await safeRedisOp(() => redis.del(`products:all`), "del products:all");
+      await safeRedisOp(() => redis.del(`detail:${id}`), "del order:detail");
+      await safeRedisOp(
+        () => redis.del(`user:${currentOrder.userid}`),
+        "del user:orders",
+      );
       await client.query("COMMIT");
       return res
         .status(200)
@@ -314,10 +341,13 @@ module.exports.updateOrder = asyncHandler(async (req, res) => {
     "UPDATE orders SET status = COALESCE($1, status), shippingaddress = COALESCE($2, shippingaddress) WHERE id = $3 RETURNING *",
     [status, shippingaddress, id],
   );
-  await redis.del("orders:all");
-  await redis.del("products:all");
-  await redis.del(`detail:${id}`);
-  await redis.del(`user:${currentOrder.userid}`);
+  await safeRedisOp(() => redis.del(`orders:all`), "del orders:all");
+  await safeRedisOp(() => redis.del(`products:all`), "del products:all");
+  await safeRedisOp(() => redis.del(`detail:${id}`), "del order:detail");
+  await safeRedisOp(
+    () => redis.del(`user:${currentOrder.userid}`),
+    "del user:orders",
+  );
   return res.status(200).json({
     message: "Order Updated Successfully",
     order: updateQuery.rows[0],
@@ -361,10 +391,13 @@ module.exports.deleteOrder = asyncHandler(async (req, res) => {
     }
     await client.query("DELETE FROM order_items WHERE order_id = $1", [id]);
     await client.query("DELETE FROM orders WHERE id = $1", [id]);
-    await redis.del(`orders:all`);
-    await redis.del(`products:all`);
-    await redis.del(`detail:${id}`);
-    await redis.del(`user:${currentOrder.userid}`);
+    await safeRedisOp(() => redis.del(`orders:all`), "del orders:all");
+    await safeRedisOp(() => redis.del(`products:all`), "del products:all");
+    await safeRedisOp(() => redis.del(`detail:${id}`), "del order:detail");
+    await safeRedisOp(
+      () => redis.del(`user:${currentOrder.userid}`),
+      "del user:orders",
+    );
     await client.query("COMMIT");
     return res
       .status(200)
