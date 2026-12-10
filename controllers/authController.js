@@ -64,6 +64,7 @@ module.exports.registerUser = asyncHandler(async (req, res) => {
     res.status(201).json({
       message: "User Registered Successfully",
       user: newUser,
+      token,
     });
   }
 });
@@ -113,6 +114,7 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
   res.status(200).json({
     message: "Login Successful",
     user: userWithoutPassword,
+    token,
   });
 });
 
@@ -133,7 +135,7 @@ module.exports.getCurrentUser = asyncHandler(async (req, res, next) => {
     if (user.rows.length === 0) {
       return res.status(404).json({ message: "User not found" });
     }
-    const currentUser = user.rows[0];
+    const { password: _, ...currentUser } = user.rows[0];
 
     res.status(200).json({ success: true, user: currentUser });
   } catch (error) {
