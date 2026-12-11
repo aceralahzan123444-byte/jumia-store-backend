@@ -7,21 +7,15 @@ const redisOptions = {
   maxRetriesPerRequest: 1,
   enableReadyCheck: true,
   enableOfflineQueue: false,
+  tls: {},
   retryStrategy(times) {
     return Math.min(times * 500, 5000);
   },
 };
 
-const ConnectToredis = process.env.REDIS_URL
-  ? new Redis(process.env.REDIS_URL, {
-      ...redisOptions,
-      tls: process.env.REDIS_URL.startsWith("rediss://") ? {} : undefined,
-    })
-  : new Redis({
-      ...redisOptions,
-      host: process.env.REDIS_HOST || "127.0.0.1",
-      port: Number(process.env.REDIS_PORT) || 6379,
-    });
+const ConnectToredis = new Redis(process.env.REDIS_URL, {
+  ...redisOptions,
+});
 
 let isFirstConnect = true;
 ConnectToredis.on("connect", () => {
