@@ -26,12 +26,12 @@ module.exports.registerUser = asyncHandler(async (req, res) => {
   phone_number = phone_number.trim();
 
   const user = await pool.query(
-    "SELECT * FROM users WHERE email = $1 OR username = $2 OR phone_number = $3",
+    "SELECT * FROM users WHERE LOWER(email) = $1 OR username = $2 OR phone_number = $3",
     [email, username, phone_number],
   );
   if (user.rows.length > 0) {
     const existingUser = user.rows[0];
-    if (existingUser.email === email) {
+    if (existingUser.email?.toLowerCase() === email) {
       return res.status(400).json({ message: "Email already exists" });
     }
     if (existingUser.username === username) {
@@ -87,7 +87,7 @@ module.exports.loginUser = asyncHandler(async (req, res) => {
   let { email, password } = req.body;
   email = email.trim().toLowerCase();
 
-  const user = await pool.query("SELECT * FROM users WHERE email = $1", [
+  const user = await pool.query("SELECT * FROM users WHERE LOWER(email) = $1", [
     email,
   ]);
   if (user.rows.length === 0) {
