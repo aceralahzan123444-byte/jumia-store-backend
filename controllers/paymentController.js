@@ -64,7 +64,7 @@ module.exports.createPaymentIntent = asyncHandler(async (req, res) => {
         payment_methods: card,
         billing_data,
         special_reference: referenceId,
-        redirection_url: "http://localhost:3000/orders",
+        redirection_url: `${process.env.FRONTEND_URL}/orders`,
       },
       { headers: { Authorization: `Token ${process.env.PAYMOB_SECRET_KEY}` } },
     );
