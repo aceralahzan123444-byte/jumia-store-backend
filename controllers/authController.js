@@ -159,5 +159,5 @@ module.exports.logoutUser = asyncHandler(async (_req, res) => {
     expires: new Date(0),
     path: "/",
   });
-  res.status(200).json({ message: "Logged out successfully" , token });
+  res.status(200).json({ message: "Logged out successfully" });
 });
